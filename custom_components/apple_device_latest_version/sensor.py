@@ -31,6 +31,9 @@ async def async_setup_entry(
 
 
 class AppleVersionSensor(CoordinatorEntity[AppleVersionCoordinator], SensorEntity):
+    # Around 100 identifiers; useful live, but not worth storing in history.
+    _unrecorded_attributes = frozenset({"supported_devices"})
+
     def __init__(
         self,
         coordinator: AppleVersionCoordinator,
@@ -45,8 +48,8 @@ class AppleVersionSensor(CoordinatorEntity[AppleVersionCoordinator], SensorEntit
         self._attr_icon = "mdi:apple"
 
     @property
-    def native_value(self) -> str:
-        return self.coordinator.data.get("version", "unknown")
+    def native_value(self) -> str | None:
+        return self.coordinator.data.get("version")
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

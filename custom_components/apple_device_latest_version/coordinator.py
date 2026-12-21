@@ -1,46 +1,70 @@
 from __future__ import annotations
 
-import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 import re
 from typing import Any
 
-import aiohttp
-
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
+
+from .feed import AppleFeedError, async_get_feed
 
 _LOGGER = logging.getLogger(__name__)
 
-SCAN_INTERVAL = timedelta(seconds=600)  # 10 minutes
-API_URL = "https://gdmf.apple.com/v2/pmv"
+SCAN_INTERVAL = timedelta(minutes=10)
+
+# How long the last known version stays valid while the feed is unreachable.
+MAX_OUTAGE = timedelta(hours=24)
+
+# Around a release the feed can briefly go back to the previous version. A lower
+# version is only believed once this many polls in a row agree on it.
+LOWER_VERSION_POLLS = 6
+
+_BUILD = re.compile(r"^(\d+[A-Z])(\d+)")
 
 
-def _release_sort_key(asset: dict[str, Any]) -> tuple[tuple[int, ...], str]:
-    """Order a device's available releases, newest first.
+def _version_key(version: str | None) -> tuple[int, ...]:
+    """Compare versions numerically, so 26.6 beats 9.6.4."""
+    return tuple(int(part) for part in re.findall(r"\d+", version or ""))
 
-    Apple offers several release trains for one device at once and posts them
-    all on the same day: an Apple Watch Series 7 is offered watchOS 26.6
-    alongside 11.6.2 and 9.6.4, every one of them dated identically. Sorting
-    by PostingDate therefore ties, and whichever train Apple happened to list
-    first wins, which is how a watch running 26.6 was reported as 9.6.4.
 
-    Compare the version numerically instead, so 26.6 beats 9.6.4 (as strings
-    it would not), and keep PostingDate as the tie-breaker.
+def _build_key(build: str | None) -> tuple[str, int]:
+    match = _BUILD.match(build or "")
+    return (match.group(1), int(match.group(2))) if match else ("", 0)
+
+
+def _latest_release(assets: list[dict[str, Any]], model: str) -> dict[str, Any]:
+    """Return the newest release offered to a model, or {} if there is none.
+
+    Apple offers several release trains at once and may date them identically,
+    so the highest version number wins and PostingDate only breaks ties.
     """
-    version = asset.get("ProductVersion") or ""
-    return (
-        tuple(int(part) for part in re.findall(r"\d+", version)),
-        asset.get("PostingDate") or "",
-    )
+    matches = [a for a in assets if model in a.get("SupportedDevices", [])]
+    builds = {_build_key(a.get("Build")) for a in matches}
+
+    def sort_key(asset: dict[str, Any]) -> tuple[Any, ...]:
+        prefix, number = _build_key(asset.get("Build"))
+        return (
+            _version_key(asset.get("ProductVersion")),
+            # Most releases are listed twice, as 24C101 and 24C6101. The real
+            # build is the one without 6000 added.
+            (prefix, number - 6000) not in builds,
+            asset.get("PostingDate") or "",
+            (prefix, number),
+        )
+
+    return max(matches, key=sort_key, default={})
 
 
-class AppleVersionCoordinator(DataUpdateCoordinator):
+class AppleVersionCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.device_model: str = entry.data["device_model"]
+        self._last_success: datetime | None = None
+        self._lower_polls = 0
+        self._warned_missing = False
         super().__init__(
             hass,
             _LOGGER,
@@ -50,45 +74,31 @@ class AppleVersionCoordinator(DataUpdateCoordinator):
         )
 
     async def _async_update_data(self) -> dict[str, Any]:
-        # gdmf.apple.com serves a certificate that does not validate against
-        # the standard trust store, so verification has to be off for this host.
-        session = async_get_clientsession(self.hass, verify_ssl=False)
-
+        now = dt_util.utcnow()
         try:
-            async with asyncio.timeout(10):
-                async with session.get(API_URL) as response:
-                    if response.status != 200:
-                        raise UpdateFailed(f"Error fetching data: {response.status}")
+            assets = await async_get_feed(self.hass).async_get_assets()
+        except AppleFeedError as err:
+            if self._last_success and now - self._last_success < MAX_OUTAGE:
+                _LOGGER.debug("Keeping the last known version: %s", err)
+                return self.data
+            raise UpdateFailed(str(err)) from err
+        self._last_success = now
 
-                    data = await response.json(content_type=None)
-        except aiohttp.ClientError as err:
-            raise UpdateFailed(f"Error communicating with API: {err}") from err
-        except asyncio.TimeoutError as err:
-            raise UpdateFailed("Timed out talking to Apple's version feed") from err
-        except ValueError as err:
-            raise UpdateFailed(f"Apple's version feed was not valid JSON: {err}") from err
+        latest = _latest_release(assets, self.device_model)
+        version = latest.get("ProductVersion")
 
-        # Apple groups assets loosely: watchOS and tvOS releases are filed under
-        # the "iOS" key rather than keys of their own, so every asset list has
-        # to be searched to find a given device.
-        versions: list[dict[str, Any]] = []
-        for asset_list in (data.get("PublicAssetSets") or {}).values():
-            if isinstance(asset_list, list):
-                versions.extend(asset_list)
+        if self.data and _version_key(version) < _version_key(self.data["version"]):
+            self._lower_polls += 1
+            if self._lower_polls < LOWER_VERSION_POLLS:
+                return self.data
+        self._lower_polls = 0
 
-        matches = [
-            v for v in versions if self.device_model in v.get("SupportedDevices", [])
-        ]
-
-        if not matches:
+        if not latest and not self._warned_missing:
             _LOGGER.warning("No versions found for device model: %s", self.device_model)
-            return {"version": "unknown", "build": None, "posting_date": None}
-
-        # Highest version number wins, not most recently posted.
-        latest = max(matches, key=_release_sort_key)
+        self._warned_missing = not latest
 
         return {
-            "version": latest.get("ProductVersion", "unknown"),
+            "version": version,
             "build": latest.get("Build"),
             "posting_date": latest.get("PostingDate"),
             "supported_devices": latest.get("SupportedDevices", []),

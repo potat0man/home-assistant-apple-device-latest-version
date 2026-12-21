@@ -5,7 +5,6 @@ from homeassistant.core import HomeAssistant
 
 from .coordinator import AppleVersionCoordinator
 
-DOMAIN = "apple_device_latest_version"
 PLATFORMS = ["sensor"]
 
 

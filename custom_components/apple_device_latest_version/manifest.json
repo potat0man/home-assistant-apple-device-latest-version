@@ -1,11 +1,14 @@
 {
   "domain": "apple_device_latest_version",
   "name": "Apple Device Latest Version",
-  "codeowners": [],
+  "codeowners": [
+    "@potat0man"
+  ],
   "config_flow": true,
   "documentation": "https://github.com/potat0man/home-assistant-apple-device-latest-version",
   "integration_type": "device",
   "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/potat0man/home-assistant-apple-device-latest-version/issues",
   "requirements": [],
-  "version": "2026.10.23.1854"
+  "version": "2026.12.21.2106"
 }

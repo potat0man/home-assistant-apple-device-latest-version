@@ -23,6 +23,7 @@ FAMILIES = {
     "ADP",
     "AppleTV",
     "AudioAccessory",
+    "HomeAccessory",
     "iMac",
     "iMacPro",
     "iPad",
