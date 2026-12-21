@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import asyncio
 from collections import defaultdict
 from collections.abc import Iterable
 import logging
 import re
 from typing import Any
 
-import aiohttp
 import voluptuous as vol
 
 from homeassistant import config_entries
@@ -15,14 +13,12 @@ from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from .const import DOMAIN
 from .device_names import DEVICE_NAMES
+from .feed import AppleFeedError, async_get_feed
 
 _LOGGER = logging.getLogger(__name__)
-
-DOMAIN = "apple_device_latest_version"
-API_URL = "https://gdmf.apple.com/v2/pmv"
 
 # Apple device identifiers are a family prefix followed by a major,minor
 # revision: "iPhone14,4", "Watch7,1", "MacBookPro18,1".
@@ -37,6 +33,7 @@ OTHER_TYPE = "other"
 DEVICE_TYPE_NAMES = {
     "AppleTV": "Apple TV",
     "AudioAccessory": "HomePod",
+    "HomeAccessory": "Apple HomeView",
     "iMac": "iMac",
     "iMacPro": "iMac Pro",
     "iPad": "iPad",
@@ -62,6 +59,7 @@ PREFERRED_TYPE_ORDER = (
     "Watch",
     "AppleTV",
     "AudioAccessory",
+    "HomeAccessory",
     "RealityDevice",
 )
 
@@ -111,20 +109,9 @@ def _group_by_device_type(models: Iterable[str]) -> dict[str, list[str]]:
 
 async def _async_fetch_device_types(hass: HomeAssistant) -> dict[str, list[str]]:
     """Fetch every device Apple currently publishes versions for, by family."""
-    # gdmf.apple.com serves a certificate that does not validate against the
-    # standard trust store, so verification has to be off for this host.
-    session = async_get_clientsession(hass, verify_ssl=False)
-
-    async with asyncio.timeout(10):
-        async with session.get(API_URL) as response:
-            response.raise_for_status()
-            data = await response.json(content_type=None)
-
     models: set[str] = set()
-    for asset_list in (data.get("PublicAssetSets") or {}).values():
-        if isinstance(asset_list, list):
-            for asset in asset_list:
-                models.update(asset.get("SupportedDevices", []))
+    for asset in await async_get_feed(hass).async_get_assets():
+        models.update(asset.get("SupportedDevices", []))
 
     return _group_by_device_type(models)
 
@@ -156,12 +143,10 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if not self._models_by_type:
             try:
                 self._models_by_type = await _async_fetch_device_types(self.hass)
-            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
+            except AppleFeedError as err:
                 _LOGGER.warning(
-                    "Could not fetch Apple's device list from %s (%s: %s); "
+                    "Could not fetch Apple's device list (%s); "
                     "falling back to entering a model identifier by hand",
-                    API_URL,
-                    type(err).__name__,
                     err,
                 )
                 return await self.async_step_manual()
