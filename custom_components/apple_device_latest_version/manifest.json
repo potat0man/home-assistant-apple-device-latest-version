@@ -16,5 +16,5 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/potat0man/home-assistant-apple-device-latest-version/issues",
   "requirements": [],
-  "version": "2026.12.21.2106"
+  "version": "2026.12.25.0632"
 }
