@@ -12,11 +12,11 @@
         "title": "Choose model",
         "description": "Pick the {device_type} model you want to track, then give the sensor a name.",
         "data": {
-          "device_model": "Model identifier",
+          "device_model": "Model",
           "device_name": "Name"
         },
         "data_description": {
-          "device_model": "Not listed? Type the identifier yourself, for example iPhone14,4.",
+          "device_model": "All models that Apple currently has software for. You can also type an identifier, for example iPhone14,4 or Mac16,8.",
           "device_name": "Used to name the sensor, for example \"Latest Version iPhone\"."
         }
       },
@@ -28,12 +28,13 @@
           "device_name": "Name"
         },
         "data_description": {
-          "device_model": "For example iPhone14,4, iPad12,1, Watch7,1 or AppleTV6,2."
+          "device_model": "For example iPhone14,4, iPad12,1, Watch7,1 or Mac16,8."
         }
       }
     },
     "error": {
       "invalid_device_model": "Please choose or enter a valid device model",
+      "unknown_device_model": "Apple has no software for this model. Check the spelling, for example iPhone14,4 or Mac16,8.",
       "invalid_device_name": "Please enter a device name",
       "unknown": "Unexpected error occurred"
     },

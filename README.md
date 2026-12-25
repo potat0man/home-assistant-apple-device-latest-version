@@ -1,5 +1,7 @@
 # Apple Device Latest Version for Home Assistant
 
+<img src="brand/icon.png" alt="" width="96" align="right">
+
 Adds a sensor with the newest software version Apple offers for a given device model: iOS, iPadOS, watchOS, tvOS, visionOS, macOS or HomePod software. Use it to get a notification when an update for your device comes out.
 
 It reads Apple's public version feed and needs no account. It doesn't know which version your device is running, only which one is available.
@@ -18,12 +20,12 @@ Manual: download `apple_device_latest_version.zip` from the [latest release](htt
 
 Settings → Devices & services → Add integration → **Apple Device Latest Version**.
 
-1. Choose the device type, for example iPhone.
+1. Choose the device type, for example iPhone or MacBook Pro.
 2. Choose the model, for example "iPhone 13 mini (iPhone14,4)", and name the sensor.
 
-Repeat for each model you want to track. If yours isn't listed, type its identifier, for example `iPhone14,4`.
+Repeat for each model you want to track. The list has every model that Apple currently has software for. You can also type the identifier, for example `iPhone14,4`. On a Mac you find it in System Information as Model Identifier, for example `Mac16,8`.
 
-**Macs** are listed under **Other**, because Apple's feed has only their board IDs, such as `J614sAP`. Identifiers like `Mac16,8` don't work for them. To find the board ID, open your Mac on [AppleDB](https://appledb.dev) and look for "Board".
+**Other** has codes that nobody has matched to a model yet, mostly old Macs.
 
 ## Sensor
 
@@ -35,7 +37,7 @@ The entity is named after the device, for example `sensor.latest_version_iphone`
 | `build` | `24C101` | Build number |
 | `posting_date` | `2026-12-21` | Date in Apple's feed. Apple sometimes changes it for an existing version. |
 | `device_model` | `iPhone14,4` | The model you chose |
-| `supported_devices` | `iPhone14,4`, … | All models that get this release. Not saved in history. |
+| `supported_devices` | `iPhone14,4`, … | All models that get this release, as in Apple's feed. Not saved in history. |
 
 ## Example: notify about a new version
 
@@ -66,14 +68,23 @@ mode: queued
 - Around a release, the feed can briefly go back to the previous version. A lower version is only shown once it has been seen for about an hour.
 - If Apple offers several versions for a device, the highest one is shown.
 - If the feed has nothing for a model, the state is unknown.
+- The feed lists Macs by board ID, and Intel Macs with a T2 chip by two of them. The integration knows which Mac they belong to.
 
 ## Development
 
-Apple's feed has no marketing names, so they come from a table generated from [AppleDB](https://github.com/littlebyteorg/appledb) (MIT). Models missing from the table show up by identifier only. To refresh it:
+Apple's feed has no marketing names, so they come from a table generated from [AppleDB](https://github.com/littlebyteorg/appledb) (MIT). It also has the board IDs of Macs. Models missing from the table show up by identifier only, and Macs under Other. To refresh it:
 
 ```bash
 git clone --depth 1 https://github.com/littlebyteorg/appledb /tmp/appledb
 python3 scripts/generate_device_names.py /tmp/appledb
+```
+
+To run the tests (needs Python 3.14):
+
+```bash
+pip install pytest-homeassistant-custom-component
+pip install -c "$(python scripts/constraints.py)" habluetooth
+pytest
 ```
 
 To release, run the Release workflow with a version in the form `YYYY.MM.DD.HHMM`. It updates `manifest.json`, builds the ZIP and publishes the GitHub release.
