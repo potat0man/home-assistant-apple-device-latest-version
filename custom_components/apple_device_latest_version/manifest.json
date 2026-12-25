@@ -1,10 +1,16 @@
 {
   "domain": "apple_device_latest_version",
   "name": "Apple Device Latest Version",
+  "categories": [
+    "computers_network.monitoring"
+  ],
   "codeowners": [
     "@potat0man"
   ],
   "config_flow": true,
+  "connectivity": [
+    "cloud"
+  ],
   "documentation": "https://github.com/potat0man/home-assistant-apple-device-latest-version",
   "integration_type": "device",
   "iot_class": "cloud_polling",

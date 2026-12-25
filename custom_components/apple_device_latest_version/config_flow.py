@@ -17,12 +17,18 @@ from homeassistant.helpers import selector
 from .const import DOMAIN
 from .device_names import DEVICE_NAMES
 from .feed import AppleFeedError, async_get_feed
+from .models import canonical_model
 
 _LOGGER = logging.getLogger(__name__)
 
 # Apple device identifiers are a family prefix followed by a major,minor
 # revision: "iPhone14,4", "Watch7,1", "MacBookPro18,1".
 _IDENTIFIER = re.compile(r"^([A-Za-z]+)(\d+),(\d+)$")
+
+# The product line of a Mac, from its name: "Mac16,8" doesn't tell.
+_MAC_LINE = re.compile(
+    r"iMac Pro|iMac|MacBook(?: Air| Neo| Pro)?|Mac (?:Pro|Studio|mini)"
+)
 
 # Bucket for identifiers that do not follow the pattern above.
 OTHER_TYPE = "other"
@@ -42,9 +48,11 @@ DEVICE_TYPE_NAMES = {
     "Mac": "Mac",
     "MacBook": "MacBook",
     "MacBookAir": "MacBook Air",
+    "MacBookNeo": "MacBook Neo",
     "MacBookPro": "MacBook Pro",
     "Macmini": "Mac mini",
     "MacPro": "Mac Pro",
+    "MacStudio": "Mac Studio",
     "RealityDevice": "Apple Vision Pro",
     "VirtualMac": "Virtual Mac",
     "Watch": "Apple Watch",
@@ -64,6 +72,14 @@ PREFERRED_TYPE_ORDER = (
 )
 
 
+def _device_type(model: str) -> str:
+    """Return the family of a model: Watch for Watch7,1, MacBookPro for Mac16,8."""
+    if line := _MAC_LINE.match(DEVICE_NAMES.get(model, "")):
+        return line.group().replace(" ", "")
+    match = _IDENTIFIER.match(model)
+    return match.group(1) if match else OTHER_TYPE
+
+
 def _device_type_name(device_type: str) -> str:
     return DEVICE_TYPE_NAMES.get(device_type, device_type)
 
@@ -80,11 +96,15 @@ def _model_label(model: str) -> str:
     return f"{name} ({model})" if name else model
 
 
-def _model_sort_key(model: str) -> tuple[int, str, int, int]:
-    """Sort model identifiers so iPhone9,1 comes before iPhone14,4."""
+def _model_sort_key(model: str) -> tuple[int, bool, str, int, int]:
+    """Sort model identifiers so iPhone9,1 comes before iPhone14,4.
+
+    MacBookPro18,1 comes before Mac14,5, because that name replaced it.
+    """
     if match := _IDENTIFIER.match(model):
-        return (0, match.group(1), int(match.group(2)), int(match.group(3)))
-    return (1, model, 0, 0)
+        family, major, minor = match.groups()
+        return (0, family == "Mac", family, int(major), int(minor))
+    return (1, False, model, 0, 0)
 
 
 def _device_type_sort_key(device_type: str) -> tuple[int, str]:
@@ -95,11 +115,10 @@ def _device_type_sort_key(device_type: str) -> tuple[int, str]:
 
 
 def _group_by_device_type(models: Iterable[str]) -> dict[str, list[str]]:
-    """Group model identifiers by their family prefix."""
+    """Group model identifiers by their family."""
     grouped: dict[str, list[str]] = defaultdict(list)
     for model in models:
-        match = _IDENTIFIER.match(model)
-        grouped[match.group(1) if match else OTHER_TYPE].append(model)
+        grouped[_device_type(model)].append(model)
 
     return {
         device_type: sorted(type_models, key=_model_sort_key)
@@ -111,13 +130,13 @@ async def _async_fetch_device_types(hass: HomeAssistant) -> dict[str, list[str]]
     """Fetch every device Apple currently publishes versions for, by family."""
     models: set[str] = set()
     for asset in await async_get_feed(hass).async_get_assets():
-        models.update(asset.get("SupportedDevices", []))
+        models.update(map(canonical_model, asset.get("SupportedDevices", [])))
 
     return _group_by_device_type(models)
 
 
 def _validated_input(data: dict[str, Any]) -> dict[str, str]:
-    device_model = data["device_model"].strip()
+    device_model = canonical_model(data["device_model"].strip())
     device_name = data["device_name"].strip()
 
     if not device_model:
@@ -241,10 +260,21 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any], errors: dict[str, str]
     ) -> ConfigFlowResult | None:
         """Create the entry, or fill in errors and return None."""
+        known = {
+            model.lower(): model
+            for models in self._models_by_type.values()
+            for model in models
+        }
         try:
             info = _validated_input(user_input)
+            if known:
+                if (model := known.get(info["device_model"].lower())) is None:
+                    raise UnknownDeviceModel
+                info["device_model"] = model
         except InvalidDeviceModel:
             errors["device_model"] = "invalid_device_model"
+        except UnknownDeviceModel:
+            errors["device_model"] = "unknown_device_model"
         except InvalidDeviceName:
             errors["device_name"] = "invalid_device_name"
         except Exception:  # pylint: disable=broad-except
@@ -253,6 +283,12 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         else:
             await self.async_set_unique_id(info["device_model"])
             self._abort_if_unique_id_configured()
+            # Macs added before their identifier worked are stored by board ID.
+            if any(
+                canonical_model(entry.data["device_model"]) == info["device_model"]
+                for entry in self._async_current_entries()
+            ):
+                return self.async_abort(reason="already_configured")
             return self.async_create_entry(title=info["device_name"], data=info)
 
         return None
@@ -260,6 +296,10 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 class InvalidDeviceModel(HomeAssistantError):
     """Error to indicate invalid device model."""
+
+
+class UnknownDeviceModel(HomeAssistantError):
+    """Error to indicate a device model that Apple's feed doesn't have."""
 
 
 class InvalidDeviceName(HomeAssistantError):

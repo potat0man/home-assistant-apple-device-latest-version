@@ -11,6 +11,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .feed import AppleFeedError, async_get_feed
+from .models import canonical_model
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,7 +43,12 @@ def _latest_release(assets: list[dict[str, Any]], model: str) -> dict[str, Any]:
     Apple offers several release trains at once and may date them identically,
     so the highest version number wins and PostingDate only breaks ties.
     """
-    matches = [a for a in assets if model in a.get("SupportedDevices", [])]
+    wanted = canonical_model(model)
+    matches = [
+        asset
+        for asset in assets
+        if any(canonical_model(d) == wanted for d in asset.get("SupportedDevices", []))
+    ]
     builds = {_build_key(a.get("Build")) for a in matches}
 
     def sort_key(asset: dict[str, Any]) -> tuple[Any, ...]:

@@ -1,9 +1,9 @@
 """Regenerate device_names.py from AppleDB.
 
 Apple's version feed publishes only model identifiers ("iPhone14,4"), never
-marketing names, so the names have to come from somewhere else. AppleDB
-(https://github.com/littlebyteorg/appledb, MIT licensed) maintains an
-identifier -> name mapping.
+marketing names, so the names have to come from somewhere else. For Macs it does
+not even publish those, but board IDs ("J614sAP"). AppleDB
+(https://github.com/littlebyteorg/appledb, MIT licensed) knows both.
 
 Usage:
     git clone --depth 1 https://github.com/littlebyteorg/appledb /tmp/appledb
@@ -40,6 +40,23 @@ FAMILIES = {
     "Watch",
 }
 
+# Families that the feed lists by board ID.
+MAC_FAMILIES = {
+    "iMac",
+    "iMacPro",
+    "Mac",
+    "MacBook",
+    "MacBookAir",
+    "MacBookPro",
+    "Macmini",
+    "MacPro",
+    "VirtualMac",
+}
+
+# Intel Macs with a T2 chip are in the feed under the board of that chip too,
+# and the newer releases only there. AppleDB calls it "T2 (MacBookPro16,1)".
+T2 = re.compile(r"^T2 \((\S+)\)$")
+
 # AppleDB files these two only under a qualifier that is not true of the
 # device generally, so the plain product name is used instead. The identifier
 # is shown next to the name in the picker either way.
@@ -72,6 +89,18 @@ from __future__ import annotations
 DEVICE_NAMES: dict[str, str] = {
 '''
 
+BOARDS_HEADER = '''}
+
+# Board IDs, in capitals, of the Macs that the feed lists that way.
+MAC_BOARDS: dict[str, str] = {
+'''
+
+
+def as_list(value: object) -> list[str]:
+    """AppleDB uses a string for one value and a list for several."""
+    values = value if isinstance(value, list) else [value]
+    return [item for item in values if isinstance(item, str)]
+
 
 def main(appledb: str) -> int:
     root = pathlib.Path(appledb) / "deviceFiles"
@@ -80,6 +109,7 @@ def main(appledb: str) -> int:
         return 1
 
     candidates: dict[str, set[str]] = {}
+    boards: dict[str, set[str]] = {}
     for path in root.rglob("*.json"):
         try:
             loaded = json.loads(path.read_text())
@@ -89,7 +119,15 @@ def main(appledb: str) -> int:
             if not isinstance(entry, dict):
                 continue
             identifier, name = entry.get("identifier"), entry.get("name")
-            if not isinstance(identifier, str) or not isinstance(name, str):
+            if not isinstance(name, str):
+                continue
+            t2 = T2.match(name)
+            for mac in [t2.group(1)] if t2 else as_list(identifier):
+                match = IDENTIFIER.match(mac)
+                if match and match.group(1) in MAC_FAMILIES:
+                    for board in as_list(entry.get("board")):
+                        boards.setdefault(board.upper(), set()).add(mac)
+            if not isinstance(identifier, str):
                 continue
             match = IDENTIFIER.match(identifier)
             if not match or match.group(1) not in FAMILIES:
@@ -121,10 +159,17 @@ def main(appledb: str) -> int:
         f'    "{identifier}": {json.dumps(names[identifier])},\n'
         for identifier in sorted(names, key=sort_key)
     ]
+    # Two old boards were used in two Macs each. The feed has neither.
+    macs = {board: macs.pop() for board, macs in boards.items() if len(macs) == 1}
+    lines.append(BOARDS_HEADER)
+    lines += [
+        f'    "{board}": "{macs[board]}",\n'
+        for board in sorted(macs, key=lambda board: (sort_key(macs[board]), board))
+    ]
     lines.append("}\n")
     OUTPUT.write_text("".join(lines))
 
-    print(f"wrote {OUTPUT} with {len(names)} identifiers")
+    print(f"wrote {OUTPUT} with {len(names)} names and {len(macs)} boards")
     return 0
 
 
