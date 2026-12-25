@@ -21,13 +21,20 @@ jobs:
 
       - name: Determine version and tag
         id: version
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
-          if [ -n "${{ github.event.inputs.version }}" ]; then
-            VERSION="${{ github.event.inputs.version }}"
+          INPUT_VERSION="${INPUT_VERSION//[[:space:]]/}"
+          if [ -n "$INPUT_VERSION" ]; then
+            VERSION="${INPUT_VERSION#v}"
           elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF#refs/tags/v}"
           else
             VERSION=$(jq -r .version custom_components/apple_device_latest_version/manifest.json)
+          fi
+          if ! [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+            echo "::error::Invalid version '$VERSION', expected e.g. 2026.12.25.0630"
+            exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
@@ -52,7 +59,7 @@ jobs:
       - name: Build release zip
         run: |
           cd custom_components/apple_device_latest_version
-          zip -r "${GITHUB_WORKSPACE}/apple_device_latest_version.zip" .
+          zip -r "${GITHUB_WORKSPACE}/apple_device_latest_version.zip" . -x "*__pycache__*"
 
       - name: Create tag (manual dispatch only)
         if: github.event_name == 'workflow_dispatch'
